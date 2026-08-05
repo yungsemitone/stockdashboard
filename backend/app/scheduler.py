@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from . import universe
-from .providers import alerts, analyst, digest, earnings, market, watchlist
+from .providers import alerts, analyst, digest, earnings, market, signals, watchlist
 
 log = logging.getLogger("scheduler")
 
@@ -72,6 +72,15 @@ def _check_earnings() -> None:
         log.warning("earnings check failed: %s", e)
 
 
+def _warm_signals() -> None:
+    try:
+        n = signals.warm_stale()
+        if n:
+            log.info("signals queued for refresh: %d", n)
+    except Exception as e:
+        log.warning("signals warm failed: %s", e)
+
+
 def _warm_earnings() -> None:
     try:
         symbols = set(universe.UNIVERSE.get("stocks", []))
@@ -127,6 +136,15 @@ def start() -> None:
         seconds=3600,
         id="warm_earnings",
         next_run_time=datetime.now() + timedelta(seconds=120),
+    )
+    # Keep buy/sell signals no more than ~a day old. The provider no-ops
+    # without an Anthropic key and caps LLM spend per cycle.
+    _scheduler.add_job(
+        _warm_signals,
+        "interval",
+        seconds=1800,
+        id="warm_signals",
+        next_run_time=datetime.now() + timedelta(seconds=300),
     )
     _scheduler.start()
     log.info("scheduler started (every %ss)", REFRESH_SECONDS)

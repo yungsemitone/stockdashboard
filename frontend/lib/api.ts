@@ -295,6 +295,129 @@ export type PortfolioHistory = {
   series: { t: string; portfolio: number; spx: number }[];
 };
 
+export type SignalAction = "strong_buy" | "buy" | "hold" | "trim" | "sell";
+
+export type SignalVerdict = {
+  action: SignalAction;
+  conviction: number; // 1-10
+  horizon: "weeks" | "months" | "quarters";
+  headline: string;
+  thesis: string;
+  drivers: string[];
+  risks: string[];
+  levels: {
+    buy_below: number | null;
+    take_profit: number | null;
+    reassess_below: number | null;
+  };
+  change_mind: string;
+  ai: boolean;
+};
+
+export type SignalScores = {
+  momentum: number | null;
+  trend: number | null;
+  value: number | null;
+  quality: number | null;
+  sentiment: number | null;
+  composite: number | null;
+  quant_stance: SignalAction;
+};
+
+export type SignalTechnicals = {
+  price?: number | null;
+  sma50?: number | null;
+  sma200?: number | null;
+  vs_sma50_pct?: number | null;
+  vs_sma200_pct?: number | null;
+  golden_cross?: boolean | null;
+  rsi14?: number | null;
+  macd_hist?: number | null;
+  macd_bullish?: boolean | null;
+  r1m?: number | null;
+  r3m?: number | null;
+  r6m?: number | null;
+  r12m?: number | null;
+  off_52w_high_pct?: number | null;
+  above_52w_low_pct?: number | null;
+  vol30_pct?: number | null;
+  boll_z?: number | null;
+  volume_trend_pct?: number | null;
+};
+
+export type SignalFundamentals = {
+  trailing_pe: number | null;
+  forward_pe: number | null;
+  peg: number | null;
+  price_to_sales: number | null;
+  ev_to_ebitda: number | null;
+  revenue_growth_pct: number | null;
+  earnings_growth_pct: number | null;
+  profit_margin_pct: number | null;
+  roe_pct: number | null;
+  debt_to_equity: number | null;
+  free_cashflow: number | null;
+  beta: number | null;
+};
+
+export type Signal = {
+  symbol: string;
+  name: string | null;
+  asset_class?: string;
+  price?: number | null;
+  change_pct?: number | null;
+  held?: boolean;
+  position?: {
+    shares: number;
+    cost: number;
+    price: number | null;
+    total_pl_pct: number | null;
+    alloc_pct: number | null;
+  } | null;
+  technicals?: SignalTechnicals;
+  fundamentals?: SignalFundamentals | null;
+  analyst?: {
+    available: boolean;
+    analysts?: number | null;
+    key?: string | null;
+    mean?: number | null;
+    buy_pct?: number | null;
+    hold_pct?: number | null;
+    sell_pct?: number | null;
+    target_mean?: number | null;
+    upside_pct?: number | null;
+  } | null;
+  scores?: SignalScores;
+  projection?: {
+    horizon: string;
+    drift_pct: number;
+    sigma_pct: number;
+    mid: number;
+    low: number;
+    high: number;
+  } | null;
+  earnings_date?: string | null;
+  earnings_days?: number | null;
+  signal?: SignalVerdict | null;
+  generated_at?: number;
+  pending?: boolean;
+};
+
+export type MacroRegime = {
+  regime: "risk_on" | "neutral" | "risk_off";
+  score: number;
+  notes: string[];
+  as_of: number;
+};
+
+export type SignalsState = {
+  macro: MacroRegime;
+  portfolio: Signal[];
+  watchlist: Signal[];
+  generating: string[];
+  stale_after: number;
+};
+
 export type ConvertResult = {
   base: string;
   quote: string;
@@ -427,6 +550,15 @@ export const api = {
     send<Portfolio>("DELETE", `/api/portfolio/holdings/${sym(symbol)}`),
   portfolioHistory: (range: string) =>
     get<PortfolioHistory>(`/api/portfolio/history?range=${range}`),
+  signals: () => get<SignalsState>("/api/signals"),
+  signalsRefresh: (symbols?: string[]) =>
+    send<{ queued: string[]; generating: string[] }>(
+      "POST",
+      "/api/signals/refresh",
+      { symbols: symbols ?? null },
+    ),
+  signalFor: (symbol: string, refresh = false) =>
+    get<Signal>(`/api/signals/${sym(symbol)}${refresh ? "?refresh=1" : ""}`),
   earningsFor: (symbol: string) =>
     get<{ symbol: string; date: string | null }>(`/api/earnings/${sym(symbol)}`),
   earningsUpcoming: () =>

@@ -9,6 +9,7 @@ import SettingsMenu from "./SettingsMenu";
 const LINKS = [
   { href: "/", label: "Dashboard" },
   { href: "/portfolio", label: "Portfolio" },
+  { href: "/signals", label: "Signals" },
   { href: "/economy", label: "Economy" },
   { href: "/currency", label: "Currency" },
   { href: "/watchlist", label: "Watchlist" },

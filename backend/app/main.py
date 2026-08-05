@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 
 from . import scheduler, streaming
 from .config import settings
-from .routers import alerts, auth, chat, markets, portfolio, watchlist
+from .routers import alerts, auth, chat, markets, portfolio, signals, watchlist
 
 logging.basicConfig(level=logging.INFO)
 
@@ -65,6 +65,7 @@ app.include_router(watchlist.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(alerts.router, prefix="/api")
 app.include_router(portfolio.router, prefix="/api")
+app.include_router(signals.router, prefix="/api")
 
 
 @app.websocket("/ws/prices")
