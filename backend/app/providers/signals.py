@@ -604,13 +604,15 @@ def _prompt(d: dict, regime: dict) -> str:
         )
 
     lines = [
+        market.clock_context(),
+        "",
         "You are a rigorous buy-side analyst producing one actionable signal for one instrument. "
         "Weigh the quantitative evidence, fundamentals, valuation, analyst view, news flow, and "
         "the macro regime. Think like a portfolio manager: what to DO, with what conviction, over "
         "what horizon, and what would change the call. Disagree with the quant stance when the "
         "qualitative evidence warrants it — and say so.",
         "",
-        f"=== INSTRUMENT ===",
+        "=== INSTRUMENT ===",
         f"{d['name']} ({d['symbol']}), asset class: {d['asset_class']}. "
         f"Price {_fmt(d['price'], digits=2)} ({_fmt(d['change_pct'], '%')} today).",
         "",
@@ -660,7 +662,7 @@ def _prompt(d: dict, regime: dict) -> str:
         ]
     if d.get("earnings_date"):
         flag = " ← binary event risk; factor into timing" if (d.get("earnings_days") or 99) <= 14 else ""
-        lines += ["", f"=== EVENTS ===", f"Next earnings: {d['earnings_date']} ({d.get('earnings_days')} days away).{flag}"]
+        lines += ["", "=== EVENTS ===", f"Next earnings: {d['earnings_date']} ({d.get('earnings_days')} days away).{flag}"]
     if d.get("headlines"):
         lines += ["", "=== RECENT HEADLINES ==="] + [f"- {h}" for h in d["headlines"]]
 
@@ -676,10 +678,15 @@ def _prompt(d: dict, regime: dict) -> str:
         + " ".join(f"{n}." for n in regime["notes"]),
     ]
     if econ:
-        lines += ["Latest economic readings:", econ]
+        lines += [
+            "Latest official economic releases — LAGGING figures published on the dates "
+            "shown, not today's data; take current market levels from the price data above:",
+            econ,
+        ]
 
     lines += [
         "",
+        "Never state or imply any date other than the current date given at the top.",
         "Respond with ONLY a JSON object:",
         '{',
         ' "action": "strong_buy" | "buy" | "hold" | "trim" | "sell",',
@@ -707,7 +714,9 @@ def _llm_signal(d: dict, regime: dict) -> dict | None:
         client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
         msg = client.messages.create(
             model=settings.signal_model,
-            max_tokens=1400,
+            # A truncated reply is unparseable JSON, which silently drops the
+            # whole signal to the templated fallback — keep the ceiling clear.
+            max_tokens=2000,
             messages=[{"role": "user", "content": _prompt(d, regime)}],
         )
         text = "".join(

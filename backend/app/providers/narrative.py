@@ -74,11 +74,20 @@ def market_narrative(scope: str = "day") -> dict:
             econ = economy.headline_context()
         except Exception:
             econ = ""
-        econ_block = f"\n\nLatest economic readings:\n{econ}\n" if econ else "\n"
+        econ_block = (
+            (
+                "\n\nLatest official economic releases. These are LAGGING figures, "
+                "published on the dates shown — they are not today's data, and their "
+                "levels are weeks stale:\n" + econ + "\n"
+            )
+            if econ
+            else "\n"
+        )
         period_word = {"day": "today", "week": "this week", "month": "this month"}.get(
             scope, "recently"
         )
         prompt = (
+            f"{market.clock_context()}\n\n"
             f"You are a markets commentator. Here is how tracked instruments moved "
             f"{period_word}:\n\n{moves}\n{econ_block}\n"
             "Write a concise 2-3 paragraph explanation of what the market did and the "
@@ -86,12 +95,18 @@ def market_narrative(scope: str = "day") -> dict:
             "risk appetite). Tie the price action to the economic readings above where "
             "relevant. Connect cross-asset moves where it makes sense (e.g. yields vs. "
             "equities, oil vs. inflation). Be specific and grounded in the numbers above; "
-            "do not invent precise data points you weren't given. Plain English, no "
-            "disclaimers."
+            "do not invent precise data points you weren't given.\n"
+            "Take every current market level (yields, prices, index levels) from the "
+            "price moves above — never from the economic releases, which are stale. "
+            "Never state or imply any date or weekday other than the current one given "
+            "at the top. Plain English, no disclaimers, no markdown headings — "
+            "paragraphs only."
         )
         msg = client.messages.create(
             model=settings.narrative_model,
-            max_tokens=700,
+            # 2-3 paragraphs land near 700 tokens, so that cap truncated the
+            # closing sentence on longer days. Leave headroom.
+            max_tokens=1100,
             messages=[{"role": "user", "content": prompt}],
         )
         text = "".join(
@@ -176,14 +191,18 @@ def economic_recap() -> dict:
 
         client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
         prompt = (
+            f"{market.clock_context()}\n\n"
             "You are an economics commentator writing a brief daily recap for a markets "
-            "dashboard. Here are the latest US economic readings, most recent first:\n\n"
+            "dashboard. Here are the latest US economic readings, most recent first. Each "
+            "is dated by when it was released — several are weeks old:\n\n"
             f"{_recap_context(inds)}\n\n"
             "Write a SHORT recap (3-4 sentences) of what the latest numbers say and their "
             "implications for the Fed, rates, and markets. Lead with the most recently "
-            "released figures and cite the actual numbers. Be specific and grounded in the "
-            "data above — do not invent figures or releases. Plain English, no preamble, "
-            "no disclaimers."
+            "released figures and cite the actual numbers. Be accurate about timing "
+            "relative to today's date above — never describe an older release as if it "
+            "just came out, and never state a date or weekday other than the current one. "
+            "Be specific and grounded in the data above — do not invent figures or "
+            "releases. Plain English, no preamble, no disclaimers."
         )
         msg = client.messages.create(
             model=settings.narrative_model,

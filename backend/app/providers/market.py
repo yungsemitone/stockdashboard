@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import math
 import time
+from datetime import datetime
 from typing import Callable
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import yfinance as yf
@@ -101,6 +103,55 @@ RANGE_MAP: dict[str, tuple[str, str]] = {
 
 
 _ET = "America/New_York"
+
+# Regular US session boundaries, as ET minutes from midnight.
+_PRE_OPEN, _OPEN, _CLOSE, _POST_CLOSE = 240, 570, 960, 1200
+
+
+def market_clock() -> dict:
+    """Where we are in the US trading day right now.
+
+    Prompts that describe "today" must be told the date outright — otherwise
+    the model infers one from whatever dates it can see (the lagging FRED
+    release dates) and writes up a session from last week. Exchange holidays
+    aren't tracked; weekday and hours are enough for that.
+    """
+    now = datetime.now(ZoneInfo(_ET))
+    minutes = now.hour * 60 + now.minute
+    weekday = now.weekday() < 5
+    if not weekday:
+        session = "closed for the weekend"
+    elif minutes < _PRE_OPEN:
+        session = "closed overnight"
+    elif minutes < _OPEN:
+        session = "in pre-market trading (regular session opens 9:30 AM ET)"
+    elif minutes < _CLOSE:
+        session = "open for regular trading (closes 4:00 PM ET)"
+    elif minutes < _POST_CLOSE:
+        session = "in after-hours trading (regular session closed at 4:00 PM ET)"
+    else:
+        session = "closed for the day"
+    return {
+        "date": f"{now:%A, %B} {now.day}, {now.year}",
+        "time": f"{now.hour % 12 or 12}:{now.minute:02d} {'AM' if now.hour < 12 else 'PM'} ET",
+        "session": session,
+        "intraday": weekday and _OPEN <= minutes < _CLOSE,
+    }
+
+
+def clock_context() -> str:
+    """The clock as a prompt preamble — every AI narrative opens with this."""
+    c = market_clock()
+    line = (
+        f"CURRENT DATE AND TIME: {c['date']}, {c['time']}. "
+        f"The US market is {c['session']}."
+    )
+    if c["intraday"]:
+        line += (
+            " The moves below are intraday and not final — describe them in the "
+            "present tense, not as a finished session."
+        )
+    return line
 
 
 def _has_sessions(fs: str) -> bool:
