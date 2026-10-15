@@ -293,6 +293,8 @@ export type Portfolio = {
 
 export type PortfolioHistory = {
   series: { t: string; portfolio: number; spx: number }[];
+  /** Holdings no price source could cover — charted without them. */
+  missing?: string[];
 };
 
 export type SignalAction = "strong_buy" | "buy" | "hold" | "trim" | "sell";

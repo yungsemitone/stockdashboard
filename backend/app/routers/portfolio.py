@@ -53,35 +53,55 @@ def portfolio_history(request: Request, range: str = "6mo"):
         return {"series": []}
 
     period, interval = market.RANGE_MAP[range]
-    symbols = [h["symbol"] for h in holdings]
-    closes = market._batch_closes(sorted(set(symbols + ["^GSPC"])), period, interval)
+    symbols = sorted({h["symbol"] for h in holdings})
+    closes = market._batch_closes(sorted(set(symbols) | {"^GSPC"}), period, interval)
 
-    # Align every series on date strings (sources vary in index format).
-    by_date: dict[str, dict[str, float]] = {}
+    # Align on plain YYYY-MM-DD strings: the price sources index their series
+    # differently (naive vs. tz-aware timestamps), so only the day is reliable.
+    by_symbol: dict[str, dict[str, float]] = {}
     for sym, series in closes.items():
+        days: dict[str, float] = {}
         for idx, val in series.items():
             if val is None:
                 continue
             day = str(idx)[:10]
-            by_date.setdefault(day, {})[sym] = float(val)
+            if len(day) == 10 and day[4] == "-":
+                days[day] = float(val)
+        if days:
+            by_symbol[sym] = days
 
+    bench = by_symbol.get("^GSPC")
+    priced = [s for s in symbols if s in by_symbol]
+    if not bench or not priced:
+        return {"series": []}
+
+    # Carry each holding's last close forward across days it is missing, and
+    # start the window once every holding has one. Requiring a close from every
+    # symbol on every day would blank the whole chart over a single gap or a
+    # mid-window IPO.
     shares = {h["symbol"]: h["shares"] for h in holdings}
-    need = set(symbols + ["^GSPC"])
+    last: dict[str, float] = {}
     out = []
-    for day in sorted(by_date):
-        row = by_date[day]
-        if not need.issubset(row):
-            continue  # only days where every holding + the index have a close
+    for day in sorted({d for s in priced for d in by_symbol[s]} | set(bench)):
+        for s in priced:
+            val = by_symbol[s].get(day)
+            if val is not None:
+                last[s] = val
+        if day not in bench or len(last) < len(priced):
+            continue
         out.append(
             {
                 "t": day,
-                "portfolio": sum(shares[s] * row[s] for s in symbols),
-                "spx": row["^GSPC"],
+                "portfolio": sum(shares[s] * last[s] for s in priced),
+                "spx": bench[day],
             }
         )
+
     if len(out) < 2:
         return {"series": []}
     p0, s0 = out[0]["portfolio"], out[0]["spx"]
+    if not p0 or not s0:
+        return {"series": []}
     return {
         "series": [
             {
@@ -90,5 +110,7 @@ def portfolio_history(request: Request, range: str = "6mo"):
                 "spx": round(r["spx"] / s0 * 100, 3),
             }
             for r in out
-        ]
+        ],
+        # Holdings no source could price — the chart is drawn without them.
+        "missing": [s for s in symbols if s not in by_symbol],
     }

@@ -85,8 +85,15 @@ RANGE_TD: dict[str, tuple[str, int]] = {
     "max": ("1month", 400),
 }
 
-# daily-history lookback sizes for _batch_closes periods
-PERIOD_SIZE: dict[str, int] = {"5d": 7, "1mo": 24, "3mo": 70}
+# daily-history lookback sizes for _batch_closes periods. A period missing here
+# falls back to 70 bars, which would quietly crop the longer comparison windows.
+PERIOD_SIZE: dict[str, int] = {
+    "5d": 7,
+    "1mo": 24,
+    "3mo": 70,
+    "6mo": 130,
+    "1y": 260,
+}
 
 
 def quote(yahoo: str) -> dict | None:
@@ -158,11 +165,27 @@ def quotes(yahoo_symbols: list[str]) -> dict[str, dict]:
 
 
 def _series(values) -> pd.Series:
+    """Daily closes indexed by their timestamp.
+
+    The index matters: callers that merge several symbols (the portfolio-vs-S&P
+    comparison) align them by date, and a bare positional index silently
+    matches nothing against the yfinance fallback's DatetimeIndex.
+    """
     if not values:
         return pd.Series(dtype="float64")
-    closes = [_f(v.get("close")) for v in values]
-    closes = [c for c in closes if c is not None]
-    return pd.Series(closes, dtype="float64")
+    times: list = []
+    closes: list[float] = []
+    for v in values:
+        c = _f(v.get("close"))
+        if c is None:
+            continue
+        times.append(v.get("datetime"))
+        closes.append(c)
+    if not closes:
+        return pd.Series(dtype="float64")
+    idx = pd.to_datetime(pd.Series(times), errors="coerce")
+    s = pd.Series(closes, index=pd.DatetimeIndex(idx), dtype="float64")
+    return s[s.index.notna()]
 
 
 def closes(yahoo_symbols: list[str], outputsize: int) -> dict[str, pd.Series]:

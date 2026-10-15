@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   api,
@@ -10,6 +10,7 @@ import {
 } from "@/lib/api";
 import { usePoll } from "@/lib/usePoll";
 import PortfolioChart from "@/components/PortfolioChart";
+import HoldingEditor from "@/components/HoldingEditor";
 import { fmtPct, changeColor } from "@/lib/format";
 
 const COLORS = [
@@ -37,7 +38,7 @@ export default function PortfolioPage() {
   // A transient data hiccup can return an empty comparison — retry quickly
   // until it fills, then relax to the slow poll.
   const [histPollMs, setHistPollMs] = useState(5 * 60 * 1000);
-  const { data: hist } = usePoll<PortfolioHistory>(
+  const { data: hist, loading: histLoading } = usePoll<PortfolioHistory>(
     () => api.portfolioHistory(range),
     histPollMs,
     [range, pf?.holdings.length ?? 0],
@@ -45,6 +46,9 @@ export default function PortfolioPage() {
   useEffect(() => {
     setHistPollMs(hist && hist.series.length < 2 ? 15_000 : 5 * 60 * 1000);
   }, [hist]);
+
+  // Symbol whose row is expanded into the inline editor.
+  const [editing, setEditing] = useState<string | null>(null);
 
   // --- add/update form
   const [q, setQ] = useState("");
@@ -98,8 +102,20 @@ export default function PortfolioPage() {
   const removeHolding = async (symbol: string) => {
     try {
       setPf(await api.portfolioRemove(symbol));
+      setEditing(null);
+      setErr(null);
     } catch {
       setErr("Couldn't remove that holding.");
+    }
+  };
+
+  const saveHolding = async (symbol: string, shares: number, cost: number) => {
+    try {
+      setPf(await api.portfolioUpsert({ symbol, shares, cost }));
+      setEditing(null);
+      setErr(null);
+    } catch {
+      setErr("Couldn't update that holding.");
     }
   };
 
@@ -144,7 +160,7 @@ export default function PortfolioPage() {
         <div className="mb-2 text-xs font-semibold text-neutral-400">
           Add a holding{" "}
           <span className="font-normal text-neutral-600">
-            (re-adding a symbol updates it)
+            (already hold it? use Edit on its row)
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -256,42 +272,73 @@ export default function PortfolioPage() {
               </thead>
               <tbody className="divide-y divide-neutral-800/70">
                 {holdings.map((h) => (
-                  <tr key={h.symbol} className="hover:bg-neutral-800/30 transition">
-                    <td className="px-5 py-3">
-                      <Link
-                        href={`/asset/${encodeURIComponent(h.symbol)}`}
-                        className="font-medium hover:text-white"
-                      >
-                        {h.symbol}
-                      </Link>
-                      <div className="max-w-40 truncate text-xs text-neutral-500">
-                        {h.name}
-                      </div>
-                    </td>
-                    <td className="px-2 py-3 text-right tabular-nums">{h.shares}</td>
-                    <td className="px-2 py-3 text-right tabular-nums">{money(h.cost)}</td>
-                    <td className="px-2 py-3 text-right tabular-nums">{money(h.price)}</td>
-                    <td className="px-2 py-3 text-right font-medium tabular-nums">
-                      {money(h.value, 0)}
-                    </td>
-                    <td className={`px-2 py-3 text-right tabular-nums ${changeColor(h.day_pl)}`}>
-                      {signedMoney(h.day_pl)}
-                      <div className="text-xs opacity-80">{fmtPct(h.change_pct)}</div>
-                    </td>
-                    <td className={`px-2 py-3 text-right tabular-nums ${changeColor(h.total_pl)}`}>
-                      {signedMoney(h.total_pl)}
-                      <div className="text-xs opacity-80">{fmtPct(h.total_pl_pct)}</div>
-                    </td>
-                    <td className="px-3 py-3 text-right">
-                      <button
-                        onClick={() => removeHolding(h.symbol)}
-                        className="rounded-md border border-neutral-800 px-2 py-1 text-xs text-neutral-400 hover:border-rose-900/50 hover:text-rose-300"
-                        title="Remove holding"
-                      >
-                        ✕
-                      </button>
-                    </td>
-                  </tr>
+                  <Fragment key={h.symbol}>
+                    <tr className="hover:bg-neutral-800/30 transition">
+                      <td className="px-5 py-3">
+                        <Link
+                          href={`/asset/${encodeURIComponent(h.symbol)}`}
+                          className="font-medium hover:text-white"
+                        >
+                          {h.symbol}
+                        </Link>
+                        <div className="max-w-40 truncate text-xs text-neutral-500">
+                          {h.name}
+                        </div>
+                      </td>
+                      <td className="px-2 py-3 text-right tabular-nums">{h.shares}</td>
+                      <td className="px-2 py-3 text-right tabular-nums">{money(h.cost)}</td>
+                      <td className="px-2 py-3 text-right tabular-nums">{money(h.price)}</td>
+                      <td className="px-2 py-3 text-right font-medium tabular-nums">
+                        {money(h.value, 0)}
+                      </td>
+                      <td className={`px-2 py-3 text-right tabular-nums ${changeColor(h.day_pl)}`}>
+                        {signedMoney(h.day_pl)}
+                        <div className="text-xs opacity-80">{fmtPct(h.change_pct)}</div>
+                      </td>
+                      <td className={`px-2 py-3 text-right tabular-nums ${changeColor(h.total_pl)}`}>
+                        {signedMoney(h.total_pl)}
+                        <div className="text-xs opacity-80">{fmtPct(h.total_pl_pct)}</div>
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={() =>
+                              setEditing(editing === h.symbol ? null : h.symbol)
+                            }
+                            className={`rounded-md border px-2 py-1 text-xs transition ${
+                              editing === h.symbol
+                                ? "border-neutral-600 bg-neutral-800 text-neutral-100"
+                                : "border-neutral-800 text-neutral-400 hover:border-neutral-600 hover:text-neutral-100"
+                            }`}
+                            title="Buy more, sell some, or correct this holding"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            onClick={() => removeHolding(h.symbol)}
+                            className="rounded-md border border-neutral-800 px-2 py-1 text-xs text-neutral-400 hover:border-rose-900/50 hover:text-rose-300"
+                            title="Remove holding"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                    {editing === h.symbol && (
+                      <tr className="bg-neutral-950/60">
+                        <td colSpan={8} className="px-5 py-3">
+                          <HoldingEditor
+                            holding={h}
+                            onSave={(shares, cost) =>
+                              saveHolding(h.symbol, shares, cost)
+                            }
+                            onRemove={() => removeHolding(h.symbol)}
+                            onCancel={() => setEditing(null)}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -320,10 +367,20 @@ export default function PortfolioPage() {
               </div>
             </div>
             {hist?.series && hist.series.length >= 2 ? (
-              <PortfolioChart series={hist.series} />
+              <>
+                <PortfolioChart series={hist.series} />
+                {hist.missing && hist.missing.length > 0 && (
+                  <p className="mt-2 text-xs text-amber-500/80">
+                    No price history for {hist.missing.join(", ")} — the
+                    comparison leaves {hist.missing.length > 1 ? "them" : "it"} out.
+                  </p>
+                )}
+              </>
             ) : (
-              <div className="flex h-[300px] items-center justify-center text-sm text-neutral-600">
-                Loading comparison…
+              <div className="flex h-[300px] items-center justify-center px-6 text-center text-sm text-neutral-600">
+                {histLoading || !hist
+                  ? "Loading comparison…"
+                  : "No overlapping daily history for these holdings yet — a brand-new listing can take a day to show up."}
               </div>
             )}
           </section>
