@@ -5,9 +5,11 @@ import {
   createChart,
   ColorType,
   type IChartApi,
+  type ISeriesApi,
   type UTCTimestamp,
 } from "lightweight-charts";
 import type { Candle, SessionBounds } from "@/lib/api";
+import { fmtPrice } from "@/lib/format";
 
 type Pt = { time: UTCTimestamp; value: number; session: string };
 
@@ -15,12 +17,20 @@ export default function PriceChart({
   candles,
   up,
   bounds,
+  priceOpts,
 }: {
   candles: Candle[];
   up: boolean;
   bounds?: SessionBounds | null;
+  /** Same digit rules the rest of the page formats this instrument with. */
+  priceOpts?: { level?: boolean; fx?: boolean };
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  // Destructured to primitives: a fresh `priceOpts` object on every parent
+  // render would otherwise tear down and rebuild the chart.
+  const level = priceOpts?.level ?? false;
+  const fx = priceOpts?.fx ?? false;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -72,9 +82,13 @@ export default function PriceChart({
     }
     pts.sort((a, b) => a.time - b.time);
 
+    // Every series drawn, so the crosshair handler can find whichever one owns
+    // the hovered point (the day is split into per-session segments below).
+    const drawn: ISeriesApi<"Area" | "Line">[] = [];
+
     const lineColor = up ? "#34d399" : "#fb7185";
-    const mkRegular = (last: boolean) =>
-      chart.addAreaSeries({
+    const mkRegular = (last: boolean) => {
+      const s = chart.addAreaSeries({
         lineColor,
         topColor: up ? "rgba(52,211,153,0.28)" : "rgba(251,113,133,0.28)",
         bottomColor: "rgba(0,0,0,0)",
@@ -82,14 +96,20 @@ export default function PriceChart({
         priceLineVisible: false,
         lastValueVisible: last,
       });
+      drawn.push(s);
+      return s;
+    };
     // Pre/after-hours: same line, dimmed — the Robinhood-style distinction.
-    const mkExtended = (last: boolean) =>
-      chart.addLineSeries({
+    const mkExtended = (last: boolean) => {
+      const s = chart.addLineSeries({
         color: "#737373",
         lineWidth: 2,
         priceLineVisible: false,
         lastValueVisible: last,
       });
+      drawn.push(s);
+      return s;
+    };
 
     // Whitespace points padding the day out to the session bounds, so the axis
     // always shows the full trading day (4:00–20:00 ET) proportionally — the
@@ -143,15 +163,81 @@ export default function PriceChart({
       });
     }
 
+    // A price chip that rides the crosshair dot. The axis below already names
+    // the moment you're pointing at; this saves reading the price off the
+    // scale by eye.
+    const tip = tooltipRef.current;
+    chart.subscribeCrosshairMove((param) => {
+      if (!tip) return;
+      const hide = () => {
+        tip.style.display = "none";
+      };
+
+      const paneW = chart.timeScale().width();
+      const paneH = el.clientHeight - chart.timeScale().height();
+      const pt = param.point;
+      if (
+        !pt ||
+        param.time === undefined ||
+        pt.x < 0 ||
+        pt.x > paneW ||
+        pt.y < 0 ||
+        pt.y > paneH
+      ) {
+        return hide();
+      }
+
+      // The whitespace padding carries no price, and the day is split across
+      // session segments — find the series actually holding a value here.
+      let value: number | undefined;
+      let owner: ISeriesApi<"Area" | "Line"> | undefined;
+      for (const s of drawn) {
+        const d = param.seriesData.get(s) as { value?: number } | undefined;
+        if (d && typeof d.value === "number") {
+          value = d.value;
+          owner = s;
+          break;
+        }
+      }
+      if (value === undefined || !owner) return hide();
+
+      const y = owner.priceToCoordinate(value);
+      if (y == null) return hide();
+
+      tip.textContent = fmtPrice(value, { level, fx });
+      tip.style.display = "block";
+
+      // Beside the dot, flipped to its left near the right edge, and kept
+      // inside the plot vertically.
+      const GAP = 12;
+      const w = tip.offsetWidth;
+      const h = tip.offsetHeight;
+      const left =
+        pt.x + GAP + w > paneW ? Math.max(0, pt.x - GAP - w) : pt.x + GAP;
+      const top = Math.max(0, Math.min(paneH - h, y - h / 2));
+      tip.style.transform = `translate(${left}px, ${top}px)`;
+    });
+
     chart.timeScale().fitContent();
     // Re-fit once layout settles, in case the container resized after mount.
     const fitTimer = setTimeout(() => chart.timeScale().fitContent(), 150);
 
     return () => {
       clearTimeout(fitTimer);
+      // Rebuilding mid-hover (a range switch) would otherwise strand the chip.
+      if (tip) tip.style.display = "none";
       chart.remove();
     };
-  }, [candles, up, bounds]);
+  }, [candles, up, bounds, level, fx]);
 
-  return <div ref={containerRef} className="w-full" style={{ height: 380 }} />;
+  return (
+    <div className="relative w-full">
+      <div ref={containerRef} className="w-full" style={{ height: 380 }} />
+      <div
+        ref={tooltipRef}
+        className="pointer-events-none absolute left-0 top-0 z-10 whitespace-nowrap rounded-md border border-neutral-700 bg-neutral-900/95 px-2 py-0.5 text-xs font-medium tabular-nums text-neutral-100 shadow-lg shadow-black/40"
+        style={{ display: "none" }}
+      />
+    </div>
+  );
 }

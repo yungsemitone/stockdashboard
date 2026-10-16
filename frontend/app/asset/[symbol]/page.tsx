@@ -227,7 +227,12 @@ export default function AssetPage({
           ))}
         </div>
         {candles.length > 0 ? (
-          <PriceChart candles={candles} up={up} bounds={hist?.bounds ?? null} />
+          <PriceChart
+            candles={candles}
+            up={up}
+            bounds={hist?.bounds ?? null}
+            priceOpts={priceOpts}
+          />
         ) : (
           <div className="h-[380px] flex items-center justify-center text-neutral-600 text-sm">
             Loading chart…
