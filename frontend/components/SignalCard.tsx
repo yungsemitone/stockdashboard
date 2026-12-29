@@ -209,6 +209,13 @@ export default function SignalCard({
           </div>
         )}
 
+        {sig.missing_pillars && sig.missing_pillars.length > 0 && (
+          <p className="mt-2 text-[11px] text-amber-400/80">
+            Partial data: {sig.missing_pillars.map((k) => PILLARS.find((p) => p.key === k)?.label ?? k).join(", ")} unavailable from the data
+            source right now, so the composite leaves them out. It retries automatically.
+          </p>
+        )}
+
         {v.headline && (
           <p className="mt-3 text-sm text-neutral-200">{v.headline}</p>
         )}
