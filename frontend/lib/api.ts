@@ -390,6 +390,8 @@ export type Signal = {
     upside_pct?: number | null;
   } | null;
   scores?: SignalScores;
+  /** Pillars a stock should have but the data source didn't return this time. */
+  missing_pillars?: string[];
   projection?: {
     horizon: string;
     drift_pct: number;

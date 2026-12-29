@@ -50,6 +50,11 @@ _lock = threading.Lock()
 _cache: dict[str, dict] = {}
 
 STALE_AFTER = 20 * 3600  # auto-refresh roughly once a trading day
+# Yahoo throttles cloud IPs, so fundamentals / analyst consensus sometimes come
+# back empty for a stock that has them. A signal built on such a partial read
+# is retried much sooner (a few times) instead of sitting for STALE_AFTER.
+PARTIAL_RETRY_AFTER = 30 * 60
+PARTIAL_MAX_TRIES = 3
 
 
 def _load_disk() -> None:
@@ -559,10 +564,19 @@ def build_dossier(user_id: str, symbol: str) -> dict:
     except Exception:
         pass
 
+    asset_class = universe.class_for(symbol) or "stocks"
+    # Pillars a stock should have but didn't get (usually Yahoo throttling).
+    # The composite reweights over what's present, so flag it for callers.
+    missing = (
+        [k for k in ("value", "quality", "sentiment") if scores.get(k) is None]
+        if asset_class == "stocks"
+        else []
+    )
+
     return {
         "symbol": symbol,
         "name": market.resolve_name(symbol),
-        "asset_class": universe.class_for(symbol) or "stocks",
+        "asset_class": asset_class,
         "price": quote.get("price") or tech.get("price"),
         "change_pct": quote.get("change_pct"),
         "held": position is not None,
@@ -575,6 +589,7 @@ def build_dossier(user_id: str, symbol: str) -> dict:
         "earnings_date": earn_date,
         "earnings_days": earn_days,
         "headlines": headlines,
+        "missing_pillars": missing,
     }
 
 
@@ -807,11 +822,30 @@ def _generate(user_id: str, symbol: str) -> dict:
     d = build_dossier(user_id, symbol)
     sig = _llm_signal(d, regime) or _fallback_signal(d)
     d.pop("headlines", None)  # served via /api/news/{symbol}; keep the cache lean
-    result = {**d, "signal": sig, "generated_at": int(time.time())}
+    with _lock:
+        prev = _cache.get(_key(user_id, symbol)) or {}
+    # Count consecutive partial reads so a stock that genuinely lacks a pillar
+    # (thin coverage) isn't regenerated every half hour forever.
+    tries = (prev.get("partial_tries", 0) + 1) if d.get("missing_pillars") else 0
+    result = {**d, "signal": sig, "generated_at": int(time.time()), "partial_tries": tries}
     with _lock:
         _cache[_key(user_id, symbol)] = result
         _save_disk()
     return result
+
+
+def is_stale(hit: dict, now: float | None = None) -> bool:
+    """Due for regeneration: older than STALE_AFTER, or a partial read (missing
+    pillars) older than PARTIAL_RETRY_AFTER that hasn't used up its retries."""
+    now = now if now is not None else time.time()
+    age = now - hit.get("generated_at", 0)
+    if age >= STALE_AFTER:
+        return True
+    return (
+        bool(hit.get("missing_pillars"))
+        and hit.get("partial_tries", 1) < PARTIAL_MAX_TRIES
+        and age >= PARTIAL_RETRY_AFTER
+    )
 
 
 def get_signal(user_id: str, symbol: str, force: bool = False) -> dict:
@@ -819,7 +853,7 @@ def get_signal(user_id: str, symbol: str, force: bool = False) -> dict:
     if not force:
         with _lock:
             hit = _cache.get(_key(user_id, symbol))
-        if hit:
+        if hit and not is_stale(hit):
             return hit
     return _generate(user_id, symbol)
 
@@ -922,9 +956,8 @@ def state(user_id: str) -> dict:
 
 def warm_stale(max_symbols: int = 30) -> int:
     """Scheduler hook: regenerate signals older than STALE_AFTER for every
-    user's tracked symbols. LLM calls cost money, so only when AI is on."""
-    if not settings.anthropic_api_key:
-        return 0
+    user's tracked symbols. Without an AI key the rule-based fallback is free,
+    so it refreshes too (otherwise cached scores would never update)."""
     from . import alerts
 
     now = time.time()
@@ -936,7 +969,7 @@ def warm_stale(max_symbols: int = 30) -> int:
                 return n
             with _lock:
                 hit = _cache.get(_key(uid, s))
-            if hit and now - hit.get("generated_at", 0) < STALE_AFTER:
+            if hit and not is_stale(hit, now):
                 continue
             if enqueue(uid, [s]):
                 n += 1
